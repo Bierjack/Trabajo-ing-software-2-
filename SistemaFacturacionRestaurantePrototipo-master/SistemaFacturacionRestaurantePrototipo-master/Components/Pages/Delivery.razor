@@ -1,0 +1,365 @@
+@page "/delivery"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@using DeliveryModel = SistemaFacturacionRestaurante.Models.Delivery
+@inject AppDbContext Db
+
+<PageTitle>Delivery</PageTitle>
+
+<div class="crud-header">
+    <div>
+        <span class="eyebrow">Pedidos a domicilio</span>
+        <h1>Delivery</h1>
+    </div>
+</div>
+
+<MensajeModal Texto="@mensaje" Clase="@claseMensaje" OnCerrar="@CerrarMensaje" />
+
+<div class="crud-grid">
+    <section class="panel">
+        <div class="panel-head">
+            <h2>@(editando ? "Editar delivery" : "Nuevo delivery")</h2>
+        </div>
+        <div class="panel-body">
+            <div class="mb-3">
+                <label class="form-label">Dirección</label>
+                <InputText class="form-control" @bind-Value="actual.Direccion" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Teléfono</label>
+                <InputText class="form-control" @bind-Value="actual.Telefono" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Repartidor asignado</label>
+                <InputSelect class="form-select" @bind-Value="repartidorSeleccionadoId">
+                    <option value="0">Seleccione repartidor</option>
+                    @foreach (var r in repartidores)
+                    {
+                        <option value="@r.IdEmpleado">#@r.IdEmpleado - @r.Nombre @r.Apellido</option>
+                    }
+                </InputSelect>
+                <small class="text-muted">.</small>
+                @if (!repartidores.Any())
+                {
+                    <br />
+                    <small class="text-danger">No hay repartidores. Registrá un empleado con cargo Repartidor.</small>
+                }
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Referencia</label>
+                <InputTextArea class="form-control" @bind-Value="referenciaTexto" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Costo envío</label>
+                <InputNumber class="form-control" @bind-Value="actual.CostoEnvio" />
+                <small class="text-muted">Este costo se suma automáticamente al total de la factura relacionada.</small>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Estado</label>
+                <InputSelect class="form-select" @bind-Value="actual.Estado">
+                    <option value="Pendiente">Pendiente</option>
+                    <option value="En camino">En camino</option>
+                    <option value="Entregado">Entregado</option>
+                    <option value="Cancelado">Cancelado</option>
+                </InputSelect>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button class="btn-main" @onclick="Guardar">@(editando ? "Actualizar" : "Guardar")</button>
+                <button class="btn-soft" @onclick="Limpiar">Limpiar</button>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2>Listado</h2>
+            <span class="badge-soft">@Filtrados.Count() registro(s)</span>
+        </div>
+        <div class="panel-body">
+            <div class="searchbar">
+                <InputText class="form-control" placeholder="Buscar cliente, factura, dirección, teléfono o estado..." @bind-Value="busqueda" @bind-Value:event="oninput" />
+            </div>
+            <div class="table-scroll">
+                @Tabla()
+            </div>
+        </div>
+    </section>
+</div>
+
+@code {
+    List<DeliveryModel> datos = new();
+    List<Empleado> repartidores = new();
+    DeliveryModel actual = new() { Estado = "Pendiente" };
+    bool editando;
+    string busqueda = "";
+    int repartidorSeleccionadoId;
+    string referenciaTexto = "";
+    int pagina = 1, tamanoPagina = 8;
+    string? mensaje;
+    string claseMensaje = "alert-success";
+
+    IEnumerable<DeliveryModel> Filtrados => datos.Where(x =>
+        string.IsNullOrWhiteSpace(busqueda) ||
+        $"{x.IdDelivery} {x.Direccion} {TextoReferenciaLimpia(x)} {TextoRepartidor(x)} {x.Telefono} {x.Estado} {TextoFacturas(x)} {TextoClientes(x)}".Contains(busqueda, StringComparison.OrdinalIgnoreCase));
+
+    IEnumerable<DeliveryModel> Paginados => Filtrados.Skip((pagina - 1) * tamanoPagina).Take(tamanoPagina);
+    int TotalPaginas => Math.Max(1, (int)Math.Ceiling(Filtrados.Count() / (double)tamanoPagina));
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        repartidores = await Db.Empleados.AsNoTracking()
+            .Where(e => e.Cargo != null && e.Cargo.ToLower().Contains("repartidor"))
+            .OrderBy(e => e.Nombre)
+            .ThenBy(e => e.Apellido)
+            .ToListAsync();
+
+        datos = await Db.Deliveries
+            .Include(d => d.Facturas)
+            .ThenInclude(f => f.IdClienteNavigation)
+            .AsNoTracking()
+            .OrderByDescending(x => x.IdDelivery)
+            .ToListAsync();
+    }
+
+    RenderFragment Tabla() => @<div>
+        @if (!Paginados.Any())
+        {
+            <div class="alert alert-info">No hay deliveries registrados.</div>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr><th>ID</th><th>Cliente / factura</th><th>Repartidor</th><th>Dirección</th><th>Teléfono</th><th>Costo</th><th>Estado</th><th>Acciones</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in Paginados)
+                    {
+                        <tr>
+                            <td>@x.IdDelivery</td>
+                            <td>
+                                <strong>@TextoClientes(x)</strong><br />
+                                <small>@TextoFacturas(x)</small>
+                            </td>
+                            <td>@TextoRepartidor(x)</td>
+                            <td><strong>@x.Direccion</strong><br /><small>@TextoReferenciaLimpia(x)</small></td>
+                            <td>@x.Telefono</td>
+                            <td>C$ @((x.CostoEnvio ?? 0).ToString("N2"))</td>
+                            <td><span class="badge-soft">@x.Estado</span></td>
+                            <td>
+                                <button class="btn-edit me-1" @onclick="() => Editar(x)">Editar</button>
+                                <button class="btn-delete" @onclick="() => Eliminar(x.IdDelivery)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @Paginador()
+        }
+    </div>;
+
+    RenderFragment Paginador() => @<div class="pager">
+        <span>Página @pagina de @TotalPaginas</span>
+        <div>
+            <button class="btn-soft me-2" disabled="@(pagina <= 1)" @onclick="() => pagina--">Anterior</button>
+            <button class="btn-soft" disabled="@(pagina >= TotalPaginas)" @onclick="() => pagina++">Siguiente</button>
+        </div>
+    </div>;
+
+    async Task Guardar()
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(actual.Direccion))
+            {
+                Msg("La dirección es obligatoria.", "alert-warning");
+                return;
+            }
+
+            if (repartidorSeleccionadoId <= 0)
+            {
+                Msg("Seleccione el repartidor que llevará el delivery.", "alert-warning");
+                return;
+            }
+
+            actual.Referencia = ConstruirReferencia();
+            actual.CostoEnvio ??= 0;
+            actual.Estado = string.IsNullOrWhiteSpace(actual.Estado) ? "Pendiente" : actual.Estado;
+
+            if (editando)
+                Db.Deliveries.Update(actual);
+            else
+                Db.Deliveries.Add(actual);
+
+            await Db.SaveChangesAsync();
+
+            foreach (var facturaId in await Db.Facturas.Where(f => f.IdDelivery == actual.IdDelivery).Select(f => f.IdFactura).ToListAsync())
+                await RecalcularFactura(facturaId);
+
+            Msg("Delivery guardado. Las facturas relacionadas actualizaron su total.", "alert-success");
+            Limpiar();
+            await Cargar();
+        }
+        catch (Exception ex)
+        {
+            Db.ChangeTracker.Clear();
+            Msg($"Error: {ex.Message}", "alert-danger");
+        }
+    }
+
+    async Task RecalcularFactura(int idFactura)
+    {
+        var factura = await Db.Facturas.FirstOrDefaultAsync(f => f.IdFactura == idFactura);
+        if (factura == null)
+            return;
+
+        var subtotal = await Db.DetalleFacturas.Where(d => d.IdFactura == idFactura).SumAsync(d => d.Subtotal ?? 0);
+        var envio = factura.IdDelivery == null
+            ? 0
+            : await Db.Deliveries.Where(d => d.IdDelivery == factura.IdDelivery.Value).Select(d => d.CostoEnvio ?? 0).FirstOrDefaultAsync();
+
+        factura.Subtotal = subtotal;
+        factura.Impuesto = subtotal * 0.15m;
+        factura.Total = subtotal + factura.Impuesto + envio;
+        await Db.SaveChangesAsync();
+    }
+
+    void Editar(DeliveryModel x)
+    {
+        actual = new DeliveryModel
+        {
+            IdDelivery = x.IdDelivery,
+            Direccion = x.Direccion,
+            Referencia = x.Referencia,
+            Telefono = x.Telefono,
+            CostoEnvio = x.CostoEnvio,
+            Estado = x.Estado
+        };
+        repartidorSeleccionadoId = ObtenerIdRepartidor(x);
+        referenciaTexto = ExtraerReferencia(x.Referencia);
+        editando = true;
+    }
+
+    async Task Eliminar(int id)
+    {
+        try
+        {
+            var x = await Db.Deliveries.FindAsync(id);
+            if (x != null)
+            {
+                Db.Deliveries.Remove(x);
+                await Db.SaveChangesAsync();
+                Msg("Delivery eliminado.", "alert-success");
+                await Cargar();
+            }
+        }
+        catch
+        {
+            Db.ChangeTracker.Clear();
+            Msg("No se puede eliminar porque está relacionado con facturas.", "alert-danger");
+        }
+    }
+
+    void Limpiar()
+    {
+        actual = new DeliveryModel { Estado = "Pendiente" };
+        repartidorSeleccionadoId = 0;
+        referenciaTexto = "";
+        editando = false;
+    }
+
+    string TextoRepartidor(DeliveryModel d)
+    {
+        var repartidor = ObtenerTextoRepartidor(d.Referencia);
+        return string.IsNullOrWhiteSpace(repartidor) ? "Sin repartidor" : repartidor;
+    }
+
+    string TextoReferenciaLimpia(DeliveryModel d) => ExtraerReferencia(d.Referencia);
+
+    string ConstruirReferencia()
+    {
+        var repartidor = repartidores.FirstOrDefault(r => r.IdEmpleado == repartidorSeleccionadoId);
+        var nombre = repartidor == null
+            ? $"#{repartidorSeleccionadoId}"
+            : $"#{repartidor.IdEmpleado} - {repartidor.Nombre} {repartidor.Apellido}";
+
+        var referencia = (referenciaTexto ?? "").Trim();
+        return string.IsNullOrWhiteSpace(referencia)
+            ? $"Repartidor: {nombre}"
+            : $"Repartidor: {nombre} | Referencia: {referencia}";
+    }
+
+    int ObtenerIdRepartidor(DeliveryModel d)
+    {
+        var texto = ObtenerTextoRepartidor(d.Referencia);
+        if (string.IsNullOrWhiteSpace(texto))
+            return 0;
+
+        var idTexto = texto.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Replace("#", "");
+        return int.TryParse(idTexto, out var id) ? id : 0;
+    }
+
+    string ObtenerTextoRepartidor(string? referencia)
+    {
+        if (string.IsNullOrWhiteSpace(referencia))
+            return "";
+
+        var partes = referencia.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var repartidor = partes.FirstOrDefault(p => p.StartsWith("Repartidor:", StringComparison.OrdinalIgnoreCase));
+        return repartidor?.Replace("Repartidor:", "", StringComparison.OrdinalIgnoreCase).Trim() ?? "";
+    }
+
+    string ExtraerReferencia(string? referencia)
+    {
+        if (string.IsNullOrWhiteSpace(referencia))
+            return "";
+
+        var partes = referencia.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var texto = partes.FirstOrDefault(p => p.StartsWith("Referencia:", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(texto))
+            return texto.Replace("Referencia:", "", StringComparison.OrdinalIgnoreCase).Trim();
+
+        return referencia.StartsWith("Repartidor:", StringComparison.OrdinalIgnoreCase) ? "" : referencia;
+    }
+
+    string TextoClientes(DeliveryModel d)
+    {
+        var clientes = d.Facturas
+            .Select(f => $"{f.IdClienteNavigation?.Nombre} {f.IdClienteNavigation?.Apellido}".Trim())
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct();
+
+        return clientes.Any() ? string.Join(" / ", clientes) : "Sin factura asignada";
+    }
+
+    string TextoFacturas(DeliveryModel d)
+    {
+        var facturas = d.Facturas
+            .Select(f => f.NumeroFactura)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct();
+
+        return facturas.Any() ? string.Join(" / ", facturas) : "Sin factura";
+    }
+
+    void Msg(string t, string c)
+    {
+        mensaje = t;
+        claseMensaje = c;
+    }
+
+    void CerrarMensaje()
+    {
+        mensaje = null;
+    }
+}
